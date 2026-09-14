@@ -648,28 +648,10 @@ def display_volume_unit(unit):
 
 
 def bottle_volume(payload):
-    unit = payload.get("bottleVolumeUnit") or payload.get("bottleFormulaVolumeUnit") or payload.get(
-        "bottleBreastMilkVolumeUnit"
-    )
-
-    #num = to_number(payload.get("bottleVolumeNum"))
-    #exp = to_number(payload.get("bottleVolumeExp"))
-    #if num is not None and exp is not None:
-    #    return num * (10 ** (-exp)), unit
-
-    total = 0.0
-    have = False
-    for prefix in ("bottleFormulaVolume", "bottleBreastMilkVolume"):
-        n = to_number(payload.get(f"{prefix}Num"))
-        e = to_number(payload.get(f"{prefix}Exp"))
-        if n is None or e is None:
-            continue
-        total += n * (10 ** (-e))
-        have = True
-
-    if have:
-        return total, unit
-    return None, unit
+    breast, formula, unit = bottle_milk_components(payload)
+    if breast is None and formula is None:
+        return None, unit
+    return (breast or 0.0) + (formula or 0.0), unit
 
 
 def bottle_milk_components(payload):
@@ -688,6 +670,12 @@ def bottle_milk_components(payload):
             breast = value
         else:
             formula = value
+    # Entries without a milk breakdown use the recorded total as formula.
+    if breast is None and formula is None:
+        n = to_number(payload.get("bottleVolumeNum"))
+        e = to_number(payload.get("bottleVolumeExp"))
+        if n is not None and e is not None:
+            formula = n * (10 ** (-e))
     return breast, formula, unit
 
 

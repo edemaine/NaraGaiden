@@ -10,6 +10,51 @@ import nara_web
 from nara_web import build_html, build_json
 
 
+class BottleVolumeTest(unittest.TestCase):
+    def test_unspecified_milk_appears_in_table_api_and_formula_totals(self):
+        event = {
+            "childKey": "child",
+            "trackGroupKey": "FEED",
+            "trackTypeKey": "FEED.BOTTLE",
+            "beginDt": 1787413500000,
+            "payload": {
+                "bottleVolumeNum": 855,
+                "bottleVolumeExp": 1,
+                "bottleVolumeUnit": "ML",
+            },
+        }
+        args = dict(
+            latest_feed={"child": event},
+            latest_diaper={},
+            latest_poopy_diapers_map={},
+            child_map={"child": "Child"},
+            generated_at=event["beginDt"],
+        )
+        self.assertIn("Bottle (85.5 mL)", build_html(**args))
+        self.assertEqual(build_json(**args)["children"][0]["feed"]["label"], "Bottle (85.5 mL)")
+        totals = nara_web.milk_totals_by_day([event], args["child_map"])
+        self.assertEqual(totals["series"][0]["daily"], [85.5])
+        self.assertEqual(totals["series"][0]["formulaDaily"], [85.5])
+        self.assertEqual(totals["series"][0]["breastMilkPercent"], [0.0])
+
+    def test_explicit_components_take_precedence_over_total(self):
+        for breast, formula in ((30, None), (None, 40), (30, 40), (0, None), (None, 0)):
+            with self.subTest(breast=breast, formula=formula):
+                payload = {"bottleVolumeNum": 100, "bottleVolumeExp": 0, "bottleVolumeUnit": "ML"}
+                for prefix, value in (("bottleBreastMilkVolume", breast), ("bottleFormulaVolume", formula)):
+                    if value is not None:
+                        payload[f"{prefix}Num"] = value
+                        payload[f"{prefix}Exp"] = 0
+                self.assertEqual(nara_web.bottle_milk_components(payload), (breast, formula, "ML"))
+                self.assertEqual(nara_web.bottle_volume(payload), ((breast or 0) + (formula or 0), "ML"))
+
+    def test_missing_or_incomplete_total_does_not_invent_volume(self):
+        for payload in ({}, {"bottleVolumeNum": 100}, {"bottleVolumeExp": 1}):
+            with self.subTest(payload=payload):
+                self.assertEqual(nara_web.bottle_volume(payload), (None, None))
+                self.assertEqual(nara_web.bottle_milk_components(payload), (None, None, None))
+
+
 class BuildJsonTest(unittest.TestCase):
     def test_normalizes_fractional_timestamps_to_integer_milliseconds(self):
         child_key = "child"
