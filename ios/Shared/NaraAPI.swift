@@ -48,6 +48,7 @@ enum NaraAPIError: LocalizedError, Equatable {
     case passwordRequired
     case passwordRejected
     case rateLimited(String)
+    case naraSignedOut
     case badStatus(Int)
 
     var errorDescription: String? {
@@ -58,6 +59,8 @@ enum NaraAPIError: LocalizedError, Equatable {
             return "Password rejected"
         case let .rateLimited(message):
             return message
+        case .naraSignedOut:
+            return "Nara Baby is signed out in the Android emulator. Sign in to resume updates."
         case let .badStatus(statusCode):
             return "HTTP \(statusCode)"
         }
@@ -221,6 +224,9 @@ enum NaraAPI {
             }
             if http.statusCode == 429 {
                 throw NaraAPIError.rateLimited(rateLimitedMessage(data: data, response: http))
+            }
+            if http.statusCode == 503 && http.value(forHTTPHeaderField: "X-NaraGaiden-Error") == "nara-signed-out" {
+                throw NaraAPIError.naraSignedOut
             }
             if http.statusCode != 200 {
                 throw NaraAPIError.badStatus(http.statusCode)

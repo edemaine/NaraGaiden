@@ -1077,7 +1077,7 @@ def build_html(
         const url = new URL(window.location.href);
         url.searchParams.set("_", Date.now().toString());
         const response = await fetch(url, { cache: "no-store" });
-        if (response.status === 401) {
+        if (response.status === 401 || response.headers.get("X-NaraGaiden-Error") === "nara-signed-out") {
           window.location.reload();
           return;
         }
@@ -5317,6 +5317,12 @@ def emulator_supervisor_loop(server):
                 server.emulator_ready.clear()
                 logging.exception("Could not verify or launch the Nara Android app")
 
+        if server.emulator_ready.is_set() and not server.inotify_stop.is_set():
+            try:
+                nara_app_signed_out(server)
+            except Exception as exc:
+                logging.warning("Could not check Nara Baby sign-in status: %s", exc)
+
         wait_interval = server.emulator_check_interval
         current_process = managed_emulator_process(server)
         if (
@@ -5368,6 +5374,44 @@ def stop_server_after_child_interrupt(server, child_name):
 
 def stop_server_after_inotify_interrupt(server):
     stop_server_after_child_interrupt(server, "inotifyd")
+
+
+NARA_SIGNED_OUT_MESSAGE = (
+    "Nara Baby is signed out in the Android emulator. "
+    "Open the emulator and sign into Nara Baby to resume updates."
+)
+
+
+def nara_app_signed_out(server):
+    # Only report a confirmed empty auth store. Missing/unreadable files may
+    # indicate startup, ADB permissions, or a changed app storage format.
+    with server.auth_check_lock:
+        now = time.monotonic()
+        if now < getattr(server, "auth_check_until", 0):
+            return server.app_signed_out
+        command = (
+            "for f in /data/data/com.naraorganics.nara/shared_prefs/"
+            "com.google.firebase.auth.api.Store.*.xml; do "
+            'if [ -r "$f" ]; then '
+            'if grep -q com.google.firebase.auth.FIREBASE_USER "$f"; then '
+            "echo signed-in; "
+            'elif grep -q "<map" "$f"; then echo signed-out; fi; fi; done'
+        )
+        output = run(
+            adb_command(server.adb_path, server.adb_device, "shell", command),
+            timeout=adb_timeout_seconds(),
+        ).splitlines()
+        signed_out = "signed-out" in output and "signed-in" not in output
+        if signed_out and not getattr(server, "app_signed_out", False):
+            logging.warning(NARA_SIGNED_OUT_MESSAGE)
+        if "signed-in" in output and getattr(server, "app_signed_out", False):
+            logging.info("Nara Baby is signed in again; updates can resume.")
+        # Unknown storage state must not clear a previously confirmed sign-out.
+        if not output:
+            signed_out = getattr(server, "app_signed_out", False)
+        server.app_signed_out = signed_out
+        server.auth_check_until = time.monotonic() + 10
+        return signed_out
 
 
 def remote_db_signature(server):
@@ -5723,6 +5767,26 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body_bytes)
 
+    def send_nara_signed_out(self, html_page=False):
+        body = NARA_SIGNED_OUT_MESSAGE
+        if html_page:
+            body = (
+                '<!doctype html><html><head><meta charset="utf-8">'
+                '<meta name="viewport" content="width=device-width, initial-scale=1">'
+                '<meta http-equiv="refresh" content="10">'
+                '<title>Nara Gaiden</title></head><body><p>'
+                + html.escape(body) + '</p></body></html>'
+            )
+        body_bytes = body.encode("utf-8")
+        self.send_response(503)
+        self.send_header("Content-Type", "text/html; charset=utf-8" if html_page else "text/plain; charset=utf-8")
+        self.send_header("X-NaraGaiden-Error", "nara-signed-out")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Retry-After", "10")
+        self.send_header("Content-Length", str(len(body_bytes)))
+        self.end_headers()
+        self.wfile.write(body_bytes)
+
     def send_emulator_starting(self, html_page=False):
         if html_page:
             body_bytes = b"""<!doctype html>
@@ -5826,6 +5890,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if getattr(server, "emulator_avd", None) and not server.emulator_ready.is_set():
                 self.send_emulator_starting(html_page=parsed.path != "/json")
+                return
+            if nara_app_signed_out(server):
+                self.send_nara_signed_out(html_page=parsed.path != "/json")
                 return
             data, _is_stale = fetch_live_data(server)
             latest_feed = latest_by_group(data.get("events", []), "FEED")
@@ -5957,6 +6024,7 @@ def main():
     server.cache_data = None
     server.cache_time = 0.0
     server.cache_lock = threading.Lock()
+    server.auth_check_lock = threading.Lock()
     server.db_signature = None
     server.change_condition = threading.Condition()
     server.data_revision = 0

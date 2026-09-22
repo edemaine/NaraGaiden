@@ -83,6 +83,9 @@ object NaraGaidenApi {
         if (responseCode == 429) {
             throw NaraGaidenRateLimitException(rateLimitedMessage(connection))
         }
+        if (responseCode == 503 && connection.getHeaderField("X-NaraGaiden-Error") == "nara-signed-out") {
+            throw IOException("Nara Baby is signed out in the Android emulator. Sign in to resume updates.")
+        }
         if (responseCode != 200) {
             throw IOException("HTTP $responseCode")
         }

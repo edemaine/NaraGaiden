@@ -85,6 +85,10 @@ to get a window with no location bar or other chrome.
       `com.naraorganics.nara` in the foreground,
       restarts ADB after repeated failures, and
       restarts an emulator it launched if ADB recovery fails.
+      If Nara Baby is signed out, the server logs a warning and serves an
+      error asking you to sign back in, instead of presenting stale data.
+      Sign-in checks run every minute under supervision and at most every
+      10 seconds when clients request data. The error clears after sign-in.
       See `.env.example` for optional arguments, intervals, and thresholds.
 8. Connect web browser to `localhost:8888` (or modify to your IP address)
     for the web view.

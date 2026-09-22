@@ -451,8 +451,9 @@ class LiveUpdateTest(unittest.TestCase):
             stream.index("event: ready"),
         )
 
+    @mock.patch("nara_web.nara_app_signed_out", return_value=False)
     @mock.patch("nara_web.fetch_live_data")
-    def test_json_generated_at_is_response_time_not_cached_snapshot_time(self, fetch):
+    def test_json_generated_at_is_response_time_not_cached_snapshot_time(self, fetch, auth):
         fetch.return_value = (
             {
                 "events": [],
@@ -478,7 +479,74 @@ class LiveUpdateTest(unittest.TestCase):
         self.assertEqual(payload["generatedAt"], 1785510123456)
 
 
+class NaraSignInTest(unittest.TestCase):
+    def make_server(self):
+        return SimpleNamespace(
+            adb_path="adb", adb_device="emulator-5554",
+            auth_check_lock=threading.Lock(), password_hash=None,
+        )
+
+    @mock.patch("nara_web.run")
+    def test_sign_out_is_cached_and_logs_once_then_logs_recovery(self, run):
+        server = self.make_server()
+        run.return_value = "signed-out"
+        with self.assertLogs(level="WARNING") as logs:
+            self.assertTrue(nara_web.nara_app_signed_out(server))
+            self.assertTrue(nara_web.nara_app_signed_out(server))
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("signed out", logs.output[0])
+        run.assert_called_once()
+        server.auth_check_until = 0
+        run.return_value = "signed-in"
+        with self.assertLogs(level="INFO") as logs:
+            self.assertFalse(nara_web.nara_app_signed_out(server))
+        self.assertIn("signed in again", logs.output[0])
+
+    @mock.patch("nara_web.run", return_value="")
+    def test_unknown_auth_state_does_not_invent_sign_out_or_recovery(self, run):
+        server = self.make_server()
+        self.assertFalse(nara_web.nara_app_signed_out(server))
+        server.app_signed_out = True
+        server.auth_check_until = 0
+        self.assertTrue(nara_web.nara_app_signed_out(server))
+
+    @mock.patch("nara_web.fetch_live_data")
+    @mock.patch("nara_web.nara_app_signed_out", return_value=True)
+    def test_signed_out_requests_do_not_serve_stale_data(self, auth, fetch):
+        for path in ("/", "/json", "/plot"):
+            with self.subTest(path=path):
+                handler = SimpleNamespace(
+                    path=path, headers={}, server=self.make_server(),
+                    send_nara_signed_out=mock.Mock(),
+                )
+                nara_web.Handler.do_GET(handler)
+                handler.send_nara_signed_out.assert_called_once_with(
+                    html_page=path != "/json"
+                )
+        fetch.assert_not_called()
+
+    def test_signed_out_responses_explain_recovery(self):
+        for html_page in (False, True):
+            with self.subTest(html_page=html_page):
+                handler = SimpleNamespace(
+                    wfile=io.BytesIO(), send_response=mock.Mock(),
+                    send_header=mock.Mock(), end_headers=mock.Mock(),
+                )
+                nara_web.Handler.send_nara_signed_out(handler, html_page)
+                handler.send_response.assert_called_once_with(503)
+                handler.send_header.assert_any_call("X-NaraGaiden-Error", "nara-signed-out")
+                body = handler.wfile.getvalue().decode()
+                self.assertIn("signed out", body)
+                if html_page:
+                    self.assertIn('http-equiv="refresh"', body)
+
+
 class EmulatorSupervisorTest(unittest.TestCase):
+    def setUp(self):
+        auth_check = mock.patch("nara_web.nara_app_signed_out", return_value=False)
+        auth_check.start()
+        self.addCleanup(auth_check.stop)
+
     def make_server(self, process=None):
         return SimpleNamespace(
             adb_path="adb",
