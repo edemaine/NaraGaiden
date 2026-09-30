@@ -5033,6 +5033,23 @@ def managed_emulator_process(server):
         return server.emulator_process
 
 
+def validate_emulator_avd(server):
+    if not server.emulator_path:
+        raise RuntimeError(
+            "Could not find the Android emulator executable; set NARA_EMULATOR_PATH"
+        )
+    output = run(
+        [server.emulator_path, "-list-avds"], timeout=adb_timeout_seconds()
+    )
+    avds = [line.strip() for line in output.splitlines() if line.strip()]
+    if server.emulator_avd not in avds:
+        raise RuntimeError(
+            f"Android emulator AVD {server.emulator_avd!r} is not available. "
+            f"Available AVDs: {', '.join(avds) or '(none)'}. "
+            "Update NARA_EMULATOR_AVD or --emulator-avd."
+        )
+
+
 def start_managed_emulator(server):
     current = managed_emulator_process(server)
     if current is not None and current.poll() is None:
@@ -5256,7 +5273,10 @@ def emulator_supervisor_loop(server):
             if problem == EMULATOR_BOOTING_PROBLEM and observed_boot_start is None:
                 observed_boot_start = now
             managed_start = getattr(server, "emulator_boot_started_at", None)
-            startup_start = managed_start or (observed_boot_start if not ever_ready else None)
+            startup_start = (
+                managed_start if managed_start is not None
+                else (observed_boot_start if not ever_ready else None)
+            )
             within_startup_grace = (
                 not process_exited
                 and startup_start is not None
@@ -5264,7 +5284,13 @@ def emulator_supervisor_loop(server):
             )
             if within_startup_grace:
                 failures = 0
-                logging.info("Waiting for Android emulator AVD %s to boot", server.emulator_avd)
+                logging.info(
+                    "Waiting for Android emulator AVD %s to boot (%.0fs/%.0fs): %s",
+                    server.emulator_avd,
+                    now - startup_start,
+                    server.emulator_boot_timeout,
+                    problem,
+                )
                 startup_interval = min(
                     server.emulator_check_interval,
                     EMULATOR_STARTUP_CHECK_INTERVAL_SECONDS,
@@ -5341,6 +5367,7 @@ def start_emulator_supervisor(server):
     if not server.emulator_avd:
         server.emulator_ready.set()
         return None
+    validate_emulator_avd(server)
     thread = threading.Thread(
         target=emulator_supervisor_loop,
         args=(server,),

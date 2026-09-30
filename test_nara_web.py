@@ -578,6 +578,27 @@ class EmulatorSupervisorTest(unittest.TestCase):
                 ["-no-window", "-no-audio", "-no-boot-anim"],
             )
 
+    @mock.patch("nara_web.run", return_value="Small_Phone_THIS\r\nNara_Tablet\r\n")
+    def test_validates_available_avd(self, run):
+        nara_web.validate_emulator_avd(self.make_server())
+
+        run.assert_called_once_with(
+            ["emulator", "-list-avds"], timeout=nara_web.adb_timeout_seconds()
+        )
+
+    @mock.patch("nara_web.threading.Thread")
+    @mock.patch("nara_web.run", return_value="Small_Phone_THIS\n")
+    def test_missing_avd_fails_before_starting_supervisor(self, run, thread):
+        with self.assertRaisesRegex(RuntimeError, "Available AVDs: Small_Phone_THIS"):
+            nara_web.start_emulator_supervisor(self.make_server())
+
+        thread.assert_not_called()
+
+    @mock.patch("nara_web.run", return_value="")
+    def test_reports_no_available_avds(self, run):
+        with self.assertRaisesRegex(RuntimeError, r"Available AVDs: \(none\)"):
+            nara_web.validate_emulator_avd(self.make_server())
+
     def test_empty_emulator_arguments_restore_normal_ui(self):
         with mock.patch.dict(
             nara_web.os.environ, {"NARA_EMULATOR_ARGS": ""}, clear=True
@@ -779,6 +800,27 @@ class EmulatorSupervisorTest(unittest.TestCase):
         server.emulator_check_wakeup.wait.assert_called_once_with(
             nara_web.EMULATOR_STARTUP_CHECK_INTERVAL_SECONDS
         )
+
+    def test_detached_launch_restarts_after_boot_timeout(self):
+        server = self.make_server()
+        server.emulator_owned = True
+        server.emulator_boot_started_at = 0
+        server.emulator_check_wakeup.wait = mock.Mock(return_value=False)
+
+        def stop_after_restart(_server):
+            server.inotify_stop.set()
+
+        with mock.patch(
+            "nara_web.emulator_watchdog_status",
+            return_value=(nara_web.EMULATOR_BOOTING_PROBLEM, None),
+        ), mock.patch(
+            "nara_web.time.monotonic", side_effect=[179, 180, 181]
+        ), mock.patch(
+            "nara_web.restart_managed_emulator", side_effect=stop_after_restart
+        ) as restart:
+            nara_web.emulator_supervisor_loop(server)
+
+        restart.assert_called_once_with(server)
 
 
 if __name__ == "__main__":
