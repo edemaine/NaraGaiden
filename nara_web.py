@@ -1,6 +1,7 @@
 # usage: python nara_web.py --host 0.0.0.0 --port 8888 --adb-device emulator-5554
 
 import argparse
+from base64 import b64encode
 from datetime import date, timedelta
 import hashlib
 import hmac
@@ -4896,7 +4897,10 @@ class NaraServer(ThreadingHTTPServer):
             process = self.inotify_process
             self.inotify_process = None
         stop_inotify_process(process)
-        stop_managed_emulator(self)
+        try:
+            stop_managed_emulator(self)
+        except Exception:
+            logging.exception("Could not stop the Android emulator")
         with self.change_condition:
             self.change_condition.notify_all()
         super().server_close()
@@ -4948,13 +4952,17 @@ def android_sdk_roots():
     return sdk_roots
 
 
+def emulator_runs_on_windows():
+    return os.name == "nt" or sys.platform == "cygwin"
+
+
 def resolve_adb_path(adb_path="adb"):
     if Path(adb_path).is_file():
         return adb_path
     from_path = shutil.which(adb_path)
     if from_path:
         return from_path
-    executable_name = "adb.exe" if os.name == "nt" else "adb"
+    executable_name = "adb.exe" if emulator_runs_on_windows() else "adb"
     for sdk_root in android_sdk_roots():
         candidate = sdk_root / "platform-tools" / executable_name
         if candidate.is_file():
@@ -4967,7 +4975,7 @@ def resolve_emulator_path(adb_path="adb"):
     if configured:
         return configured
 
-    executable_name = "emulator.exe" if os.name == "nt" else "emulator"
+    executable_name = "emulator.exe" if emulator_runs_on_windows() else "emulator"
     from_path = shutil.which("emulator")
     if from_path:
         return from_path
@@ -5051,42 +5059,41 @@ def validate_emulator_avd(server):
 
 
 def start_managed_emulator(server):
-    current = managed_emulator_process(server)
-    if current is not None and current.poll() is None:
-        return current
-    if not server.emulator_path:
-        raise RuntimeError(
-            "Could not find the Android emulator executable; set NARA_EMULATOR_PATH"
-        )
-
-    command = [server.emulator_path, "-avd", server.emulator_avd, *server.emulator_args]
-    logging.info("Starting Android emulator AVD %s", server.emulator_avd)
-    if sys.platform == "cygwin":
-        cygstart_path = shutil.which("cygstart") or "cygstart"
-        run(
-            [cygstart_path, "--hide", *command],
-            timeout=adb_timeout_seconds(),
-            start_new_session=True,
-        )
-        with server.emulator_process_lock:
-            server.emulator_process = None
-            server.emulator_boot_started_at = time.monotonic()
-            server.emulator_owned = True
-            server.emulator_adopted = False
-        return None
-
-    process = subprocess.Popen(
-        command,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.STDOUT,
-        **emulator_process_group_options(),
-    )
     with server.emulator_process_lock:
+        if server.inotify_stop.is_set():
+            return None
+        current = server.emulator_process
+        if current is not None and current.poll() is None:
+            return current
+        if not server.emulator_path:
+            raise RuntimeError(
+                "Could not find the Android emulator executable; set NARA_EMULATOR_PATH"
+            )
+
+        command = [server.emulator_path, "-avd", server.emulator_avd, *server.emulator_args]
+        logging.info("Starting Android emulator AVD %s", server.emulator_avd)
+        if sys.platform == "cygwin":
+            cygstart_path = shutil.which("cygstart") or "cygstart"
+            run(
+                [cygstart_path, "--hide", *command],
+                timeout=adb_timeout_seconds(),
+                start_new_session=True,
+            )
+            process = None
+        else:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                **emulator_process_group_options(),
+            )
         server.emulator_process = process
         server.emulator_boot_started_at = time.monotonic()
         server.emulator_owned = True
         server.emulator_adopted = False
+    if process is None:
+        return None
     thread = threading.Thread(
         target=managed_emulator_monitor_loop,
         args=(server, process),
@@ -5111,30 +5118,112 @@ def wait_for_process_exit(process, timeout=10.0):
             process.wait(timeout=2.0)
 
 
-def stop_managed_emulator(server, use_adb=True):
+# Match both the launcher and QEMU by executable path and AVD. QEMU can
+# outlive the launcher, and cygstart does not give us a process handle.
+WINDOWS_STOP_EMULATOR = r"""
+$ErrorActionPreference = 'Stop'
+$launcher = $env:NARA_STOP_EMULATOR_PATH
+$qemu = (Join-Path (Split-Path -Parent $launcher) 'qemu') + '\'
+$avd = [regex]::Escape($env:NARA_STOP_EMULATOR_AVD)
+$avdArgument = '(?:^|\s)(?:-avd\s+(?:"' + $avd + '"|' + $avd +
+    ')|"@' + $avd + '"|@' + $avd + ')(?=\s|$)'
+
+$processes = @(Get-CimInstance Win32_Process -Filter "Name = 'emulator.exe' OR Name LIKE 'qemu-system-%.exe'" |
+    Where-Object {
+        $_.ExecutablePath -and
+        ($_.ExecutablePath -eq $launcher -or
+            ($_.Name -like 'qemu-system-*.exe' -and
+                $_.ExecutablePath.StartsWith($qemu, [StringComparison]::OrdinalIgnoreCase))) -and
+        $_.CommandLine -cmatch $avdArgument
+    } | ForEach-Object {
+        $candidate = Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue
+        if ($candidate) {
+            # Keep a handle and make sure the PID still refers to the process
+            # from the CIM snapshot. The timestamps have different precision.
+            try {
+                $null = $candidate.Handle
+                $start = $candidate.StartTime
+            } catch {
+                if (!(Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue)) { return }
+                throw
+            }
+            if ([Math]::Abs(($start - $_.CreationDate).TotalMilliseconds) -lt 1) {
+                $candidate
+            }
+        }
+    })
+
+if ($env:NARA_STOP_EMULATOR_GRACEFUL -eq '1') {
+    $deadline = [DateTime]::UtcNow.AddSeconds(5)
+    foreach ($process in $processes) {
+        $remaining = [Math]::Max(0, ($deadline - [DateTime]::UtcNow).TotalMilliseconds)
+        $null = $process.WaitForExit([int]$remaining)
+    }
+}
+foreach ($process in $processes) {
+    if (!$process.HasExited) {
+        try { $process.Kill() } catch { if (!$process.HasExited) { throw } }
+        Write-Output "Stopped $($process.ProcessName) (PID $($process.Id))"
+    }
+}
+foreach ($process in $processes) {
+    if (!$process.WaitForExit(5000)) {
+        throw "Android emulator process $($process.Id) did not exit"
+    }
+}
+"""
+
+
+def stop_windows_emulator(server, graceful):
+    emulator_path = shutil.which(server.emulator_path) or server.emulator_path
+    if not emulator_path.lower().endswith(".exe") and Path(emulator_path + ".exe").is_file():
+        emulator_path += ".exe"
+    if sys.platform == "cygwin":
+        emulator_path = run(["cygpath", "-aw", str(emulator_path)], timeout=5.0).strip()
+    else:
+        emulator_path = str(Path(emulator_path).resolve())
+    output = run(
+        [
+            "powershell.exe", "-NoProfile", "-NonInteractive", "-EncodedCommand",
+            b64encode(WINDOWS_STOP_EMULATOR.encode("utf-16-le")).decode("ascii"),
+        ],
+        timeout=20.0,
+        env={
+            **os.environ,
+            "NARA_STOP_EMULATOR_PATH": str(emulator_path),
+            "NARA_STOP_EMULATOR_AVD": server.emulator_avd,
+            "NARA_STOP_EMULATOR_GRACEFUL": "1" if graceful else "0",
+        },
+        **({"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}),
+    )
+    for line in output.splitlines():
+        logging.info("%s", line)
+
+
+def stop_managed_emulator(server, recovering=False):
     lock = getattr(server, "emulator_process_lock", None)
     if lock is None:
         return
     with lock:
         process = server.emulator_process
-        server.emulator_process = None
-        owned = server.emulator_owned
-        server.emulator_owned = False
-        if owned:
-            server.emulator_adopted = False
-    if process is None and not owned:
-        return
-
-    if use_adb:
+        if process is None and not server.emulator_owned and not recovering:
+            return
+        graceful = False
         try:
             run(
                 adb_command(server.adb_path, server.adb_device, "emu", "kill"),
                 timeout=min(adb_timeout_seconds(), 5.0),
             )
+            graceful = True
         except Exception as exc:
             logging.warning("Could not stop Android emulator through ADB: %s", exc)
-    if process is not None and process.poll() is None:
-        wait_for_process_exit(process)
+        if emulator_runs_on_windows():
+            stop_windows_emulator(server, graceful)
+        else:
+            wait_for_process_exit(process)
+        server.emulator_process = None
+        server.emulator_owned = False
+        server.emulator_adopted = False
 
 
 def adb_supervisor_run(server, *args):
@@ -5236,17 +5325,7 @@ def restart_managed_emulator(server):
         logging.warning("ADB recovery did not restore the Android device: %s", exc)
 
     logging.warning("Restarting Android emulator AVD %s", server.emulator_avd)
-    process = managed_emulator_process(server)
-    if not server.emulator_owned and (
-        process is None or process.poll() is not None
-    ):
-        # The server may have adopted an already-running emulator. Try to stop
-        # the configured ADB target before starting another copy of its AVD.
-        try:
-            adb_supervisor_run(server, "emu", "kill")
-        except Exception as exc:
-            logging.warning("Could not stop the existing Android emulator: %s", exc)
-    stop_managed_emulator(server)
+    stop_managed_emulator(server, recovering=True)
     if server.inotify_stop.wait(2.0):
         return
     start_managed_emulator(server)
@@ -5306,7 +5385,10 @@ def emulator_supervisor_loop(server):
                 problem,
             )
             try:
-                if process_exited or (
+                if process_exited and emulator_runs_on_windows():
+                    restart_managed_emulator(server)
+                    failures = 0
+                elif process_exited or (
                     process is None
                     and not server.emulator_owned
                     and not ever_ready

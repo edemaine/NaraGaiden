@@ -709,17 +709,55 @@ class EmulatorSupervisorTest(unittest.TestCase):
         self.assertIn("Ctrl-C interrupted Android emulator", logs.output[0])
 
     @mock.patch("nara_web.run")
-    def test_stops_native_emulator_after_cygwin_wrapper_exits(self, run):
-        process = mock.Mock()
-        process.poll.return_value = 130
-        server = self.make_server(process)
+    def test_stops_detached_emulator_gracefully(self, run):
+        server = self.make_server()
+        server.emulator_owned = True
 
-        nara_web.stop_managed_emulator(server)
+        with mock.patch("nara_web.emulator_runs_on_windows", return_value=True), mock.patch(
+            "nara_web.stop_windows_emulator"
+        ) as stop_windows:
+            nara_web.stop_managed_emulator(server)
 
         run.assert_called_once_with(
             ["adb", "-s", "emulator-5554", "emu", "kill"],
             timeout=5.0,
         )
+        stop_windows.assert_called_once_with(server, True)
+        self.assertFalse(server.emulator_owned)
+
+    def test_cleans_up_before_relaunching_after_windows_launcher_exits(self):
+        process = mock.Mock()
+        process.poll.return_value = 1
+        server = self.make_server(process)
+
+        def start_after_cleanup(_server):
+            self.assertIsNone(server.emulator_process)
+            server.inotify_stop.set()
+
+        with mock.patch("nara_web.emulator_runs_on_windows", return_value=True), mock.patch(
+            "nara_web.emulator_watchdog_status", return_value=("ADB offline", None)
+        ), mock.patch("nara_web.recover_adb"), mock.patch(
+            "nara_web.run", side_effect=RuntimeError("ADB timed out")
+        ), mock.patch("nara_web.stop_windows_emulator") as stop_windows, mock.patch(
+            "nara_web.start_managed_emulator", side_effect=start_after_cleanup
+        ) as start:
+            server.inotify_stop.wait = mock.Mock(return_value=False)
+            nara_web.emulator_supervisor_loop(server)
+
+        stop_windows.assert_called_once_with(server, False)
+        start.assert_called_once_with(server)
+
+    def test_leaves_adopted_emulator_running_on_server_shutdown(self):
+        server = self.make_server()
+        server.emulator_adopted = True
+
+        with mock.patch("nara_web.run") as run, mock.patch(
+            "nara_web.stop_windows_emulator"
+        ) as stop_windows:
+            nara_web.stop_managed_emulator(server)
+
+        run.assert_not_called()
+        stop_windows.assert_not_called()
 
     def test_relaunches_nara_when_another_app_is_foreground(self):
         server = self.make_server()
