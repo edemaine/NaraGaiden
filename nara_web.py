@@ -1765,21 +1765,23 @@ def milk_totals_by_day(events, child_map):
                 hour_stat["maxEnd"] = current_dt
             prev_dt = current_dt
 
+    palette = [
+        "#1e88e5",
+        "#0f9d58",
+        "#d93025",
+        "#f9ab00",
+        "#8e24aa",
+        "#00897b",
+        "#6d4c41",
+        "#5e35b1",
+    ]
+
     if not day_keys:
         return {
             "labels": [],
             "series": [],
             "allBabiesGap": None,
-            "timeline": _build_timeline_payload(events, child_map, [
-                "#d93025",
-                "#1e88e5",
-                "#0f9d58",
-                "#f9ab00",
-                "#8e24aa",
-                "#00897b",
-                "#6d4c41",
-                "#5e35b1",
-            ]),
+            "timeline": _build_timeline_payload(events, child_map, palette),
             "defaultNightStart": 20,
             "skippedUnits": skipped_units,
         }
@@ -1791,17 +1793,6 @@ def milk_totals_by_day(events, child_map):
     while cursor <= end_day:
         labels.append(cursor.isoformat())
         cursor += timedelta(days=1)
-
-    palette = [
-        "#d93025",
-        "#1e88e5",
-        "#0f9d58",
-        "#f9ab00",
-        "#8e24aa",
-        "#00897b",
-        "#6d4c41",
-        "#5e35b1",
-    ]
 
     all_babies_max_gap_points = []
     all_babies_max_gap_periods = []
