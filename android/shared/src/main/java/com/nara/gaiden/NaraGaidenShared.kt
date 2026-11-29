@@ -11,6 +11,8 @@ private const val POOP_ALERT_THRESHOLD_MS = 2L * 24L * 60L * 60L * 1000L
 private const val POOP_ALERT_EMOJI = "⚠️"
 private const val SOFT_WRAP_HINT = "\u200B"
 
+data class NaraGaidenFeed(val label: String, val beginDt: Long?)
+
 data class NaraGaidenRow(
     val name: String,
     val feedLabel: String,
@@ -20,7 +22,8 @@ data class NaraGaidenRow(
     val lastPoopDiaperBeginDt: Long?,
     val vitaminsTodayCount: Int,
     val medicationTodayCount: Int,
-    val bathsTodayCount: Int
+    val bathsTodayCount: Int,
+    val previousFeed: NaraGaidenFeed? = null
 ) {
     val hasPoopAlert: Boolean
         get() = NaraGaidenFormat.formatPoopAlertDays(lastPoopDiaperBeginDt) != null
@@ -98,6 +101,12 @@ object NaraGaidenContent {
             val child = children.optJSONObject(i) ?: continue
             val feed = child.optJSONObject("feed")
             val diaper = child.optJSONObject("diaper")
+            val previousFeed = child.optJSONObject("previousFeed")?.let {
+                NaraGaidenFeed(
+                    label = it.optString("label", "unknown"),
+                    beginDt = it.optLong("beginDt", 0L).takeIf { timestamp -> timestamp > 0 }
+                )
+            }
             rows.add(
                 NaraGaidenRow(
                     name = child.optString("name", "Unknown"),
@@ -138,7 +147,8 @@ object NaraGaidenContent {
                         } else {
                             0
                         }
-                    ).coerceAtLeast(0)
+                    ).coerceAtLeast(0),
+                    previousFeed = previousFeed
                 )
             )
         }

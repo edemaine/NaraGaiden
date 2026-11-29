@@ -238,6 +238,16 @@ class MainActivity : AppCompatActivity() {
             applyBadge(feedWhenView, row.feedBeginDt)
             applyBadge(diaperWhenView, row.diaperBeginDt)
 
+            row.previousFeed?.let { previousFeed ->
+                val previousRow = rowView.findViewById<View>(R.id.app_row_previous_feed)
+                val previousLabel = previousRow.findViewById<TextView>(R.id.app_row_previous_feed_label)
+                val previousWhen = previousRow.findViewById<TextView>(R.id.app_row_previous_feed_when)
+                previousLabel.text = getString(R.string.previous_feed_label, previousFeed.label)
+                previousWhen.text = NaraGaidenFormat.formatRelative(previousFeed.beginDt)
+                applyBadge(previousWhen, previousFeed.beginDt)
+                previousRow.visibility = View.VISIBLE
+            }
+
             previewList.addView(rowView)
             if (index < rows.lastIndex) {
                 previewList.addView(buildRowDivider())

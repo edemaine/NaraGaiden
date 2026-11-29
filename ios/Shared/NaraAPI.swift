@@ -124,6 +124,10 @@ struct NaraPayload: Codable {
                         label: "Bottle (120 mL)",
                         beginDt: nowMs - 20 * 60 * 1000
                     ),
+                    previousFeed: NaraEvent(
+                        label: "Solid",
+                        beginDt: nowMs - 90 * 60 * 1000
+                    ),
                     diaper: NaraEvent(
                         label: "Wet",
                         beginDt: nowMs - 55 * 60 * 1000
@@ -142,6 +146,7 @@ struct NaraChild: Codable, Identifiable {
     let id: String
     let name: String
     let feed: NaraEvent
+    let previousFeed: NaraEvent?
     let diaper: NaraEvent
     let lastPoopDiaperBeginDt: Int64?
     let vitaminsToday: Int?

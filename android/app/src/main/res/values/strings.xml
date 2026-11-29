@@ -2,6 +2,7 @@
     <string name="app_name">Nara Gaiden</string>
     <string name="widget_name">Nara Gaiden</string>
     <string name="widget_description">Latest feed and diaper times</string>
+    <string name="previous_feed_label">Previous %1$s</string>
     <string name="refresh_widget">Refresh</string>
     <string name="open_plots">Plots</string>
     <string name="open_nara_baby">Nara Baby</string>

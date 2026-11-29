@@ -520,6 +520,34 @@ def local_midnight_ms(now_ms=None):
     return int(midnight_sec * 1000)
 
 
+def latest_opposite_feeds(events, latest_feed):
+    """Find the latest opposite-type feed on each child's latest feed date."""
+    liquid_types = {"FEED.BOTTLE", "FEED.BREAST", "FEED.COMBO"}
+    opposite_types = dict.fromkeys(liquid_types, {"FEED.SOLID"})
+    opposite_types["FEED.SOLID"] = liquid_types
+    child_targets = {
+        child_key: opposite_types.get(feed.get("trackTypeKey"), ())
+        for child_key, feed in latest_feed.items()
+    }
+
+    opposite_feeds = {}
+    for ev in events:
+        if ev.get("trackGroupKey") != "FEED":
+            continue
+        child_key = ev.get("childKey") or "unknown"
+        if ev.get("trackTypeKey") not in child_targets.get(child_key, ()):
+            continue
+        begin = ev.get("beginDt")
+        current = opposite_feeds.get(child_key)
+        if begin is not None and (current is None or begin > current["beginDt"]):
+            opposite_feeds[child_key] = ev
+    return {
+        child_key: ev
+        for child_key, ev in opposite_feeds.items()
+        if ev["beginDt"] >= local_midnight_ms(latest_feed[child_key]["beginDt"])
+    }
+
+
 def routine_events_today(events, keywords, now_ms=None):
     if now_ms is None:
         now_ms = int(time.time() * 1000)
@@ -810,6 +838,19 @@ def poop_alert_text(name, last_poopy_diaper_ms, now_ms=None):
     return f"{name} hasn't pooped for {format_days_count(delta_ms)}."
 
 
+def feed_cells(ev, now_ms, *, previous=False):
+    begin = ev.get("beginDt") if ev else None
+    label = feed_label(ev) if ev else "unknown"
+    if previous:
+        label = f"Previous {label}"
+    when = format_relative(begin, now_ms)
+    bg, fg = time_colors(begin, now_ms)
+    return (
+        f'<td class="group">{html.escape(label)}</td>'
+        f'<td class="time" style="background:{bg}; color:{fg};">{html.escape(when)}</td>'
+    )
+
+
 def build_body(
     latest_feed,
     latest_diaper,
@@ -819,6 +860,8 @@ def build_body(
     vitamins=None,
     medications=None,
     baths=None,
+    *,
+    opposite_feeds=None,
 ):
     now_ms = int(time.time() * 1000)
     if vitamins is None:
@@ -827,6 +870,8 @@ def build_body(
         medications = {}
     if baths is None:
         baths = {}
+    if opposite_feeds is None:
+        opposite_feeds = {}
     rows = []
     alerts = []
     child_keys = sorted(
@@ -852,21 +897,25 @@ def build_body(
         if indicators:
             name_html += f" {indicators}"
         feed_ev = latest_feed.get(child_key)
+        opposite_feed = opposite_feeds.get(child_key)
         diaper_ev = latest_diaper.get(child_key)
-        feed_when = format_relative(feed_ev.get("beginDt"), now_ms) if feed_ev else "unknown"
-        feed_text = feed_label(feed_ev) if feed_ev else "unknown"
         diaper_when = format_relative(diaper_ev.get("beginDt"), now_ms) if diaper_ev else "unknown"
         diaper_text = diaper_label(diaper_ev)
-        feed_bg, feed_fg = time_colors(feed_ev.get("beginDt") if feed_ev else None, now_ms)
         diaper_bg, diaper_fg = time_colors(diaper_ev.get("beginDt") if diaper_ev else None, now_ms)
+        rowspan = ' rowspan="2"' if opposite_feed else ""
+        secondary_row = ""
+        if opposite_feed:
+            secondary_row = (
+                f'<tr class="older-feed">{feed_cells(opposite_feed, now_ms, previous=True)}</tr>'
+            )
         rows.append(
             "<tr>"
-            f"<td class=\"group\">{name_html}</td>"
-            f"<td class=\"group\">{html.escape(feed_text)}</td>"
-            f"<td class=\"time\" style=\"background:{feed_bg}; color:{feed_fg};\">{html.escape(feed_when)}</td>"
-            f"<td class=\"group\">{html.escape(diaper_text)}</td>"
-            f"<td class=\"time\" style=\"background:{diaper_bg}; color:{diaper_fg};\">{html.escape(diaper_when)}</td>"
+            f"<td class=\"group\"{rowspan}>{name_html}</td>"
+            f"{feed_cells(feed_ev, now_ms)}"
+            f"<td class=\"group\"{rowspan}>{html.escape(diaper_text)}</td>"
+            f"<td class=\"time\"{rowspan} style=\"background:{diaper_bg}; color:{diaper_fg};\">{html.escape(diaper_when)}</td>"
             "</tr>"
+            f"{secondary_row}"
         )
         if alert_text:
             alerts.append(f"{ALERT_ICON_HTML} {html.escape(alert_text)}")
@@ -918,6 +967,8 @@ def build_html(
     vitamins=None,
     medications=None,
     baths=None,
+    *,
+    opposite_feeds=None,
 ):
     body_html = build_body(
         latest_feed,
@@ -928,6 +979,7 @@ def build_html(
         vitamins,
         medications,
         baths,
+        opposite_feeds=opposite_feeds,
     )
     css = (GLOBAL_CSS + """
     @view-transition { navigation: auto; }
@@ -1018,6 +1070,10 @@ def build_html(
     }
     th.group, td.group { border-left: 2px solid #222222; }
     th.time, td.time { text-align: right; }
+    .older-feed td {
+      font-size: max(12px, 82%);
+      padding-block: clamp(5px, 0.75vw, 10px);
+    }
     .col-baby { width: 17%; }
     .col-feed-type { width: 19%; }
     .col-feed-time { width: 26%; }
@@ -1180,9 +1236,17 @@ def build_json(
     vitamins=None,
     medications=None,
     baths=None,
+    *,
+    opposite_feeds=None,
 ):
     def timestamp_ms(value):
         return int(value) if value is not None else None
+
+    def feed_payload(ev):
+        return {
+            "label": feed_label(ev) if ev else "unknown",
+            "beginDt": timestamp_ms(ev.get("beginDt")) if ev else None,
+        }
 
     if vitamins is None:
         vitamins = {}
@@ -1203,28 +1267,26 @@ def build_json(
         vitamin_count = int(vitamins.get(child_key, 0) or 0)
         medication_count = int(medications.get(child_key, 0) or 0)
         bath_count = int(baths.get(child_key, 0) or 0)
-        children.append(
-            {
-                "id": child_key,
-                "name": name,
-                "vitaminsToday": vitamin_count,
-                "medicationToday": medication_count,
-                "bathsToday": bath_count,
-                "feed": {
-                    "label": feed_label(feed_ev) if feed_ev else "unknown",
-                    "beginDt": timestamp_ms(feed_ev.get("beginDt")) if feed_ev else None,
-                },
-                "diaper": {
-                    "label": diaper_label(diaper_ev) if diaper_ev else "unknown",
-                    "beginDt": timestamp_ms(diaper_ev.get("beginDt")) if diaper_ev else None,
-                },
-                "lastPoopDiaperBeginDt": (
-                    timestamp_ms(poopy_diaper_ev.get("beginDt"))
-                    if poopy_diaper_ev
-                    else None
-                ),
-            }
-        )
+        child = {
+            "id": child_key,
+            "name": name,
+            "vitaminsToday": vitamin_count,
+            "medicationToday": medication_count,
+            "bathsToday": bath_count,
+            "feed": feed_payload(feed_ev),
+            "diaper": {
+                "label": diaper_label(diaper_ev) if diaper_ev else "unknown",
+                "beginDt": timestamp_ms(diaper_ev.get("beginDt")) if diaper_ev else None,
+            },
+            "lastPoopDiaperBeginDt": (
+                timestamp_ms(poopy_diaper_ev.get("beginDt"))
+                if poopy_diaper_ev
+                else None
+            ),
+        }
+        if opposite_feeds and child_key in opposite_feeds:
+            child["previousFeed"] = feed_payload(opposite_feeds[child_key])
+        children.append(child)
     return {
         "generatedAt": timestamp_ms(generated_at),
         "children": children,
@@ -5995,17 +6057,16 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_nara_signed_out(html_page=parsed.path != "/json")
                 return
             data, _is_stale = fetch_live_data(server)
-            latest_feed = latest_by_group(data.get("events", []), "FEED")
-            latest_diaper = latest_by_group(data.get("events", []), "DIAPER")
-            latest_poopy = latest_poopy_diapers(data.get("events", []))
+            events = data.get("events", [])
+            latest_feed = latest_by_group(events, "FEED")
+            latest_diaper = latest_by_group(events, "DIAPER")
+            latest_poopy = latest_poopy_diapers(events)
             # "as of" describes this successful response, not when the cached
             # database snapshot last changed.
             generated_at = int(time.time() * 1000)
-            vitamin_events = routine_events_today(data.get("events", []), ["vitamin"])
-            medication_events = routine_events_today(
-                data.get("events", []), ["medication", "medicine"]
-            )
-            bath_events = routine_events_today(data.get("events", []), ["bath"])
+            vitamin_events = routine_events_today(events, ["vitamin"])
+            medication_events = routine_events_today(events, ["medication", "medicine"])
+            bath_events = routine_events_today(events, ["bath"])
             if parsed.path == "/json":
                 vitamins = {key: len(events) for key, events in vitamin_events.items()}
                 medications = {key: len(events) for key, events in medication_events.items()}
@@ -6019,6 +6080,7 @@ class Handler(BaseHTTPRequestHandler):
                     vitamins,
                     medications,
                     baths,
+                    opposite_feeds=latest_opposite_feeds(events, latest_feed),
                 )
                 body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")
                 self.send_response(200)
@@ -6031,7 +6093,7 @@ class Handler(BaseHTTPRequestHandler):
 
             if parsed.path in ("/plot", "/plot.html"):
                 html_body = build_plot_html(
-                    data.get("events", []),
+                    events,
                     data.get("children", {}),
                     generated_at,
                 )
@@ -6056,6 +6118,7 @@ class Handler(BaseHTTPRequestHandler):
                 vitamin_events,
                 medication_events,
                 bath_events,
+                opposite_feeds=latest_opposite_feeds(events, latest_feed),
             )
             body_bytes = html_body.encode("utf-8")
             self.send_response(200)

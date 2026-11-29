@@ -77,6 +77,63 @@ class BuildJsonTest(unittest.TestCase):
         self.assertIsInstance(child["lastPoopDiaperBeginDt"], int)
 
 
+class WebFeedSummaryTest(unittest.TestCase):
+    @mock.patch("nara_web.nara_app_signed_out", return_value=False)
+    @mock.patch("nara_web.fetch_live_data")
+    def test_web_pairs_latest_feeds_by_child_and_local_day(self, fetch, signed_out):
+        midnight = nara_web.local_midnight_ms(1787413500000)
+
+        def feed(child, kind, offset):
+            return {
+                "childKey": child,
+                "trackGroupKey": "FEED",
+                "trackTypeKey": f"FEED.{kind}",
+                "beginDt": midnight + offset,
+            }
+
+        fetch.return_value = ({
+            "children": {"a": "Baby A", "b": "Baby B", "c": "Baby C"},
+            "events": [
+                feed("a", "SOLID", 3000),
+                feed("a", "BOTTLE", 2000),
+                feed("a", "BREAST", 1000),
+                feed("b", "SOLID", 0),
+                feed("b", "COMBO", 2000),
+                feed("c", "SOLID", -1),
+                feed("c", "BOTTLE", 1000),
+            ],
+        }, False)
+
+        def request(path):
+            handler = SimpleNamespace(
+                path=path,
+                headers={},
+                server=SimpleNamespace(password_hash=None),
+                wfile=io.BytesIO(),
+                send_response=mock.Mock(),
+                send_header=mock.Mock(),
+                end_headers=mock.Mock(),
+            )
+            nara_web.Handler.do_GET(handler)
+            handler.send_response.assert_called_once_with(200)
+            return handler.wfile.getvalue().decode()
+
+        page = request("/")
+        rows = page.split("<tbody>")[1].split("</tbody>")[0]
+        self.assertEqual(rows.count("<tr>"), 3)
+        self.assertEqual(rows.count('<tr class="older-feed">'), 2)
+        self.assertRegex(rows, r'>Baby A<.*>Solid<.*</tr><tr class="older-feed">.*>Previous Bottle<')
+        self.assertRegex(rows, r'>Baby B<.*>Combo<.*</tr><tr class="older-feed">.*>Previous Solid<')
+        self.assertRegex(rows, r">Baby C<.*>Bottle<")
+        self.assertNotIn(">Breast<", rows)
+
+        children = json.loads(request("/json"))["children"]
+        self.assertEqual([child["feed"]["label"] for child in children], ["Solid", "Combo", "Bottle"])
+        self.assertEqual(children[0]["previousFeed"], {"label": "Bottle", "beginDt": midnight + 2000})
+        self.assertEqual(children[1]["previousFeed"], {"label": "Solid", "beginDt": midnight})
+        self.assertNotIn("previousFeed", children[2])
+
+
 class RoutineIndicatorTest(unittest.TestCase):
     def test_web_status_icon_includes_routine_note_and_time(self):
         child_key = "child"

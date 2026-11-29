@@ -34,6 +34,16 @@ struct NaraAppPreview: View {
                             .lineLimit(1)
                             .minimumScaleFactor(0.7)
                         timeBadge(text: child.feed.relativeString(), beginDt: child.feed.beginDt)
+                        if let previousFeed = child.previousFeed {
+                            Text("Previous \(previousFeed.label)")
+                                .font(.footnote)
+                                .fixedSize(horizontal: false, vertical: true)
+                            timeBadge(
+                                text: previousFeed.relativeString(),
+                                beginDt: previousFeed.beginDt,
+                                compact: true
+                            )
+                        }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -91,12 +101,12 @@ struct NaraAppPreview: View {
         return "\(base) (\(suffix))"
     }
 
-    private func timeBadge(text: String, beginDt: Int64?) -> some View {
+    private func timeBadge(text: String, beginDt: Int64?, compact: Bool = false) -> some View {
         let colors = NaraStyle.timeColors(beginDt: beginDt)
         return Text(text)
-            .font(.callout)
+            .font(compact ? .footnote : .callout)
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, compact ? 3 : 4)
             .background(colors.bg)
             .foregroundColor(colors.fg)
             .cornerRadius(6)
