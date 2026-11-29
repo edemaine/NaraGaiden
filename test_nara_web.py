@@ -149,7 +149,7 @@ class RoutineIndicatorTest(unittest.TestCase):
         )
 
         page = build_html(**args)
-        self.assertEqual(re.findall(r'>([🛁💊💉])</span>', page), ["🛁", "💊", "💉", "💊"])
+        self.assertEqual(re.findall(r'>([🛁💊💉])</button>', page), ["🛁", "💊", "💉", "💊"])
         child = build_json(**args)["children"][0]
         self.assertEqual(child["routineIcons"], ["🛁", "💊", "💉", "💊"])
         self.assertEqual(child["vitaminsToday"], 2)
@@ -180,6 +180,9 @@ class RoutineIndicatorTest(unittest.TestCase):
 
         expected_time = nara_web.format_routine_event_time(begin_dt)
         self.assertIn('class="status-icon"', page)
+        self.assertNotRegex(page, r'class="status-icon"[^>]*\btitle=')
+        self.assertIn('aria-describedby="routine-0-0"', page)
+        self.assertIn('id="routine-0-0" class="routine-tooltip" role="tooltip" popover="manual"', page)
         self.assertIn("Pain &quot;medicine&quot;", page)
         self.assertIn("Note: 2.5 mL &amp; rest", page)
         self.assertIn(f"When: {expected_time}\n= 2 hours 15 minutes ago", page)

@@ -620,12 +620,13 @@ def ordered_routine_indicators(vitamins, medications, baths):
     return sorted(indicators, key=begin_dt)
 
 
-def routine_indicator_html(icon, fallback_name, ev, *, now_ms):
+def routine_indicator_html(icon, fallback_name, ev, *, now_ms, tooltip_id):
     if ev is None:
         return icon
     payload = ev.get("payload") or {}
     routine_name = str(payload.get("routineName") or fallback_name).strip()
-    lines = [routine_name or fallback_name]
+    routine_name = routine_name or fallback_name
+    lines = [routine_name]
     note = routine_event_note(ev)
     if note:
         lines.append(f"Note: {note}")
@@ -633,10 +634,12 @@ def routine_indicator_html(icon, fallback_name, ev, *, now_ms):
     lines.append(f"When: {format_routine_event_time(begin_dt)}")
     if begin_dt is not None:
         lines.append(f"= {format_relative(begin_dt, now_ms)}")
-    escaped_tooltip = html.escape("\n".join(lines), quote=True)
+    tooltip = html.escape("\n".join(lines))
     return (
-        f'<span class="status-icon" title="{escaped_tooltip}" '
-        f'aria-label="{escaped_tooltip}">{icon}</span>'
+        f'<button type="button" class="status-icon" aria-label="{html.escape(fallback_name)}" '
+        f'aria-describedby="{tooltip_id}">{icon}</button>'
+        f'<span id="{tooltip_id}" class="routine-tooltip" role="tooltip" '
+        f'popover="manual">{tooltip}</span>'
     )
 
 
@@ -903,7 +906,7 @@ def build_body(
         #set(latest_feed.keys()) | set(latest_diaper.keys()),
         key=lambda key: (child_map.get(key) or key),
     )
-    for child_key in child_keys:
+    for row_index, child_key in enumerate(child_keys):
         name = child_map.get(child_key) or child_key
         name_html = html.escape(name)
         poopy_diaper_ev = latest_poopy_diapers_map.get(child_key)
@@ -912,7 +915,8 @@ def build_body(
             vitamins.get(child_key), medications.get(child_key), baths.get(child_key)
         )
         indicators = (ALERT_ICON_HTML if alert_text else "") + "".join(
-            routine_indicator_html(*routine, now_ms=now_ms) for routine in routines
+            routine_indicator_html(*routine, now_ms=now_ms, tooltip_id=f"routine-{row_index}-{index}")
+            for index, routine in enumerate(routines)
         )
         if indicators:
             name_html += f" {indicators}"
@@ -1032,7 +1036,33 @@ def build_html(
       animation: stale-age-pulse 1.8s ease-in-out infinite;
     }
     .status-icon {
+      appearance: none;
+      background: none;
+      border: 0;
+      color: inherit;
       cursor: help;
+      font: inherit;
+      padding: 0;
+    }
+    .routine-tooltip {
+      position: fixed;
+      inset: 0 auto auto 0;
+      z-index: 1;
+      margin: 0;
+      width: max-content;
+      max-width: min(320px, calc(100vw - 16px));
+      padding: 8px 10px;
+      background: #202020;
+      color: #f2f2f2;
+      border: 1px solid #505050;
+      border-radius: 6px;
+      box-shadow: 0 4px 12px #0008;
+      font: 14px/1.4 system-ui, sans-serif;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .routine-tooltip:not(.is-open) {
+      display: none;
     }
     .actions {
       display: flex;
@@ -1106,6 +1136,87 @@ def build_html(
     let staleActive = false;
     let refreshPromise = null;
     let refreshQueued = false;
+    let tooltipTrigger = null;
+    let activeTooltip = null;
+
+    function closeRoutineTooltip() {
+      if (!activeTooltip) {
+        return;
+      }
+      activeTooltip.hidePopover?.();
+      activeTooltip.classList.remove("is-open");
+      tooltipTrigger = null;
+      activeTooltip = null;
+    }
+
+    function positionRoutineTooltip() {
+      if (!activeTooltip) {
+        return;
+      }
+      const anchor = tooltipTrigger.getBoundingClientRect();
+      const { width, height } = activeTooltip.getBoundingClientRect();
+      const viewport = document.documentElement;
+      const left = Math.max(8, Math.min(anchor.left, viewport.clientWidth - width - 8));
+      const top = anchor.bottom + height + 8 <= viewport.clientHeight
+        ? anchor.bottom
+        : Math.max(8, anchor.top - height);
+      activeTooltip.style.left = `${left}px`;
+      activeTooltip.style.top = `${top}px`;
+    }
+
+    function openRoutineTooltip(trigger) {
+      if (!trigger || trigger === tooltipTrigger) {
+        return;
+      }
+      closeRoutineTooltip();
+      activeTooltip = document.getElementById(trigger.getAttribute("aria-describedby"));
+      if (activeTooltip) {
+        tooltipTrigger = trigger;
+        activeTooltip.classList.add("is-open");
+        activeTooltip.showPopover?.();
+        positionRoutineTooltip();
+      }
+    }
+
+    function findRoutineTrigger(event) {
+      return event.target.closest?.(".status-icon");
+    }
+
+    document.addEventListener("pointerover", (event) => {
+      if (event.pointerType !== "touch") {
+        openRoutineTooltip(findRoutineTrigger(event));
+      }
+    });
+    document.addEventListener("pointerout", (event) => {
+      if (!activeTooltip || event.pointerType === "touch") {
+        return;
+      }
+      const inTooltip = (target) => tooltipTrigger.contains(target) || activeTooltip.contains(target);
+      if (inTooltip(event.target) && !inTooltip(event.relatedTarget) && !tooltipTrigger.matches(":focus-visible")) {
+        closeRoutineTooltip();
+      }
+    });
+    document.addEventListener("focusin", (event) => openRoutineTooltip(findRoutineTrigger(event)));
+    document.addEventListener("focusout", (event) => {
+      if (event.target === tooltipTrigger && !tooltipTrigger.matches(":hover") && !activeTooltip.matches(":hover")) {
+        closeRoutineTooltip();
+      }
+    });
+    document.addEventListener("click", (event) => {
+      const trigger = findRoutineTrigger(event);
+      if (trigger) {
+        openRoutineTooltip(trigger);
+      } else if (activeTooltip && !activeTooltip.contains(event.target)) {
+        closeRoutineTooltip();
+      }
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeRoutineTooltip();
+      }
+    });
+    window.addEventListener("resize", positionRoutineTooltip);
+    window.addEventListener("scroll", positionRoutineTooltip);
 
     function openCleanWindow() {
       const features = "toolbar=no,location=no,menubar=no,scrollbars=yes,resizable=yes";
@@ -1169,6 +1280,7 @@ def build_html(
         const nextContainer = parsed.querySelector(".container");
         const container = document.querySelector(".container");
         if (container && nextContainer) {
+          closeRoutineTooltip();
           container.innerHTML = nextContainer.innerHTML;
           lastSuccessMs = Date.now();
           staleActive = false;
