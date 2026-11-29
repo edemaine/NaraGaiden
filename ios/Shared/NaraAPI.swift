@@ -135,7 +135,8 @@ struct NaraPayload: Codable {
                     lastPoopDiaperBeginDt: nowMs - 60 * 60 * 60 * 1000,
                     vitaminsToday: 2,
                     medicationToday: 1,
-                    bathsToday: 1
+                    bathsToday: 1,
+                    routineIcons: ["💊", "🛁", "💉", "💊"]
                 )
             ]
         )
@@ -152,16 +153,17 @@ struct NaraChild: Codable, Identifiable {
     let vitaminsToday: Int?
     let medicationToday: Int?
     let bathsToday: Int?
+    let routineIcons: [String]?
 
     var displayIndicators: String {
-        let vitaminCount = max(vitaminsToday ?? 0, 0)
-        let medicationCount = max(medicationToday ?? 0, 0)
-        let bathCount = max(bathsToday ?? 0, 0)
         let alertIndicator = poopAlertText() == nil ? "" : NaraAlerts.warningEmoji
+        if let routineIcons {
+            return alertIndicator + routineIcons.joined()
+        }
         return alertIndicator
-            + String(repeating: "💊", count: max(vitaminCount, 0))
-            + String(repeating: "💉", count: max(medicationCount, 0))
-            + String(repeating: "🛁", count: max(bathCount, 0))
+            + String(repeating: "💊", count: max(vitaminsToday ?? 0, 0))
+            + String(repeating: "💉", count: max(medicationToday ?? 0, 0))
+            + String(repeating: "🛁", count: max(bathsToday ?? 0, 0))
     }
 
     var displayName: String {

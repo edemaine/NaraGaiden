@@ -597,25 +597,47 @@ def format_routine_event_time(timestamp_ms):
     return f'{time.strftime("%Y-%m-%d", local)} at {clock}'
 
 
-def routine_indicator_html(value, icon_html, fallback_name):
-    if isinstance(value, (list, tuple)):
-        indicators = []
-        for ev in value:
-            payload = ev.get("payload") or {}
-            routine_name = str(payload.get("routineName") or fallback_name).strip()
-            lines = [routine_name or fallback_name]
-            note = routine_event_note(ev)
-            if note:
-                lines.append(f"Note: {note}")
-            lines.append(f'When: {format_routine_event_time(ev.get("beginDt"))}')
-            tooltip = "\n".join(lines)
-            escaped_tooltip = html.escape(tooltip, quote=True)
-            indicators.append(
-                f'<span class="status-icon" title="{escaped_tooltip}" '
-                f'aria-label="{escaped_tooltip}">{icon_html}</span>'
-            )
-        return "".join(indicators)
-    return icon_html * int(value or 0)
+def routine_count(value):
+    return len(value) if isinstance(value, (list, tuple)) else int(value or 0)
+
+
+def ordered_routine_indicators(vitamins, medications, baths):
+    indicators = []
+    for value, icon, name in (
+        (vitamins, "💊", "Vitamin"),
+        (medications, "💉", "Medication"),
+        (baths, "🛁", "Bath"),
+    ):
+        events = value if isinstance(value, (list, tuple)) else [None] * routine_count(value)
+        for ev in events:
+            indicators.append((icon, name, ev))
+
+    def begin_dt(indicator):
+        ev = indicator[2]
+        begin = ev.get("beginDt") if ev is not None else None
+        return float(begin) if begin is not None else float("inf")
+
+    return sorted(indicators, key=begin_dt)
+
+
+def routine_indicator_html(icon, fallback_name, ev, *, now_ms):
+    if ev is None:
+        return icon
+    payload = ev.get("payload") or {}
+    routine_name = str(payload.get("routineName") or fallback_name).strip()
+    lines = [routine_name or fallback_name]
+    note = routine_event_note(ev)
+    if note:
+        lines.append(f"Note: {note}")
+    begin_dt = ev.get("beginDt")
+    lines.append(f"When: {format_routine_event_time(begin_dt)}")
+    if begin_dt is not None:
+        lines.append(f"= {format_relative(begin_dt, now_ms)}")
+    escaped_tooltip = html.escape("\n".join(lines), quote=True)
+    return (
+        f'<span class="status-icon" title="{escaped_tooltip}" '
+        f'aria-label="{escaped_tooltip}">{icon}</span>'
+    )
 
 
 def feed_label(ev):
@@ -886,13 +908,11 @@ def build_body(
         name_html = html.escape(name)
         poopy_diaper_ev = latest_poopy_diapers_map.get(child_key)
         alert_text = poop_alert_text(name, poopy_diaper_ev.get("beginDt") if poopy_diaper_ev else None, now_ms)
-        indicators = (
-            (ALERT_ICON_HTML if alert_text else "")
-            + routine_indicator_html(vitamins.get(child_key, 0), "&#128138;", "Vitamin")
-            + routine_indicator_html(
-                medications.get(child_key, 0), "&#128137;", "Medication"
-            )
-            + routine_indicator_html(baths.get(child_key, 0), "&#128705;", "Bath")
+        routines = ordered_routine_indicators(
+            vitamins.get(child_key), medications.get(child_key), baths.get(child_key)
+        )
+        indicators = (ALERT_ICON_HTML if alert_text else "") + "".join(
+            routine_indicator_html(*routine, now_ms=now_ms) for routine in routines
         )
         if indicators:
             name_html += f" {indicators}"
@@ -1264,15 +1284,17 @@ def build_json(
         feed_ev = latest_feed.get(child_key)
         diaper_ev = latest_diaper.get(child_key)
         poopy_diaper_ev = latest_poopy_diapers_map.get(child_key)
-        vitamin_count = int(vitamins.get(child_key, 0) or 0)
-        medication_count = int(medications.get(child_key, 0) or 0)
-        bath_count = int(baths.get(child_key, 0) or 0)
+        child_vitamins = vitamins.get(child_key)
+        child_medications = medications.get(child_key)
+        child_baths = baths.get(child_key)
+        routines = ordered_routine_indicators(child_vitamins, child_medications, child_baths)
         child = {
             "id": child_key,
             "name": name,
-            "vitaminsToday": vitamin_count,
-            "medicationToday": medication_count,
-            "bathsToday": bath_count,
+            "vitaminsToday": routine_count(child_vitamins),
+            "medicationToday": routine_count(child_medications),
+            "bathsToday": routine_count(child_baths),
+            "routineIcons": [icon for icon, _, _ in routines],
             "feed": feed_payload(feed_ev),
             "diaper": {
                 "label": diaper_label(diaper_ev) if diaper_ev else "unknown",
@@ -6064,22 +6086,19 @@ class Handler(BaseHTTPRequestHandler):
             # "as of" describes this successful response, not when the cached
             # database snapshot last changed.
             generated_at = int(time.time() * 1000)
-            vitamin_events = routine_events_today(events, ["vitamin"])
-            medication_events = routine_events_today(events, ["medication", "medicine"])
-            bath_events = routine_events_today(events, ["bath"])
+            vitamin_events = routine_events_today(events, ["vitamin"], generated_at)
+            medication_events = routine_events_today(events, ["medication", "medicine"], generated_at)
+            bath_events = routine_events_today(events, ["bath"], generated_at)
             if parsed.path == "/json":
-                vitamins = {key: len(events) for key, events in vitamin_events.items()}
-                medications = {key: len(events) for key, events in medication_events.items()}
-                baths = {key: len(events) for key, events in bath_events.items()}
                 payload = build_json(
                     latest_feed,
                     latest_diaper,
                     latest_poopy,
                     data.get("children", {}),
                     generated_at,
-                    vitamins,
-                    medications,
-                    baths,
+                    vitamin_events,
+                    medication_events,
+                    bath_events,
                     opposite_feeds=latest_opposite_feeds(events, latest_feed),
                 )
                 body_bytes = json.dumps(payload, separators=(",", ":")).encode("utf-8")

@@ -23,7 +23,8 @@ data class NaraGaidenRow(
     val vitaminsTodayCount: Int,
     val medicationTodayCount: Int,
     val bathsTodayCount: Int,
-    val previousFeed: NaraGaidenFeed? = null
+    val previousFeed: NaraGaidenFeed? = null,
+    val routineIcons: List<String>? = null
 ) {
     val hasPoopAlert: Boolean
         get() = NaraGaidenFormat.formatPoopAlertDays(lastPoopDiaperBeginDt) != null
@@ -46,9 +47,13 @@ data class NaraGaidenRow(
             if (hasPoopAlert) {
                 appendIndicator(POOP_ALERT_EMOJI)
             }
-            repeat(vitaminsTodayCount.coerceAtLeast(0)) { appendIndicator("💊") }
-            repeat(medicationTodayCount.coerceAtLeast(0)) { appendIndicator("💉") }
-            repeat(bathsTodayCount.coerceAtLeast(0)) { appendIndicator("🛁") }
+            if (routineIcons != null) {
+                routineIcons.forEach(::appendIndicator)
+            } else {
+                repeat(vitaminsTodayCount.coerceAtLeast(0)) { appendIndicator("💊") }
+                repeat(medicationTodayCount.coerceAtLeast(0)) { appendIndicator("💉") }
+                repeat(bathsTodayCount.coerceAtLeast(0)) { appendIndicator("🛁") }
+            }
         }
         if (indicators.isEmpty()) {
             return name
@@ -148,7 +153,11 @@ object NaraGaidenContent {
                             0
                         }
                     ).coerceAtLeast(0),
-                    previousFeed = previousFeed
+                    previousFeed = previousFeed,
+                    routineIcons = child.optJSONArray("routineIcons")?.let { icons ->
+                        List(icons.length()) { index -> icons.optString(index, "") }
+                            .filter { it.isNotEmpty() }
+                    }
                 )
             )
         }

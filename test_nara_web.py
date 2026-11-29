@@ -1,5 +1,6 @@
 import io
 import json
+import re
 import threading
 import unittest
 from types import SimpleNamespace
@@ -135,6 +136,26 @@ class WebFeedSummaryTest(unittest.TestCase):
 
 
 class RoutineIndicatorTest(unittest.TestCase):
+    def test_web_and_api_order_routine_icons_oldest_first(self):
+        args = dict(
+            latest_feed={"child": {"beginDt": 1000}},
+            latest_diaper={},
+            latest_poopy_diapers_map={},
+            child_map={"child": "Child"},
+            generated_at=5000,
+            vitamins={"child": [{"beginDt": 4000}, {"beginDt": 2000}]},
+            medications={"child": [{"beginDt": 3000}]},
+            baths={"child": [{"beginDt": 1000}]},
+        )
+
+        page = build_html(**args)
+        self.assertEqual(re.findall(r'>([🛁💊💉])</span>', page), ["🛁", "💊", "💉", "💊"])
+        child = build_json(**args)["children"][0]
+        self.assertEqual(child["routineIcons"], ["🛁", "💊", "💉", "💊"])
+        self.assertEqual(child["vitaminsToday"], 2)
+        self.assertEqual(child["medicationToday"], 1)
+        self.assertEqual(child["bathsToday"], 1)
+
     def test_web_status_icon_includes_routine_note_and_time(self):
         child_key = "child"
         begin_dt = 1787413500000
@@ -146,20 +167,22 @@ class RoutineIndicatorTest(unittest.TestCase):
             "payload": {"routineName": 'Pain "medicine"'},
         }
 
-        page = build_html(
-            latest_feed={child_key: {"beginDt": begin_dt}},
-            latest_diaper={},
-            latest_poopy_diapers_map={},
-            child_map={child_key: "Child"},
-            generated_at=begin_dt,
-            medications={child_key: [medication]},
-        )
+        now_ms = begin_dt + (2 * 60 + 15) * 60 * 1000
+        with mock.patch("nara_web.time.time", return_value=now_ms / 1000):
+            page = build_html(
+                latest_feed={child_key: {"beginDt": begin_dt}},
+                latest_diaper={},
+                latest_poopy_diapers_map={},
+                child_map={child_key: "Child"},
+                generated_at=now_ms,
+                medications={child_key: [medication]},
+            )
 
         expected_time = nara_web.format_routine_event_time(begin_dt)
         self.assertIn('class="status-icon"', page)
         self.assertIn("Pain &quot;medicine&quot;", page)
         self.assertIn("Note: 2.5 mL &amp; rest", page)
-        self.assertIn(f"When: {expected_time}", page)
+        self.assertIn(f"When: {expected_time}\n= 2 hours 15 minutes ago", page)
 
     def test_routine_count_api_remains_numeric(self):
         child_key = "child"
