@@ -2,7 +2,27 @@ import Foundation
 
 struct NaraConfig {
     private static let defaultServerURLString = "http://192.168.2.1:8888"
-    static let appGroupIdentifier = "group.org.erikdemaine.NaraGaiden"
+    private static let defaultAppGroup = "group.org.erikdemaine.NaraGaiden"
+
+    static let appGroupIdentifier: String = {
+        // Use the host app's metadata in both processes. The widget lives in the app's PlugIns folder.
+        let bundleURL = Bundle.main.bundleURL
+        let appBundle = bundleURL.pathExtension == "appex"
+            ? Bundle(url: bundleURL.deletingLastPathComponent().deletingLastPathComponent())
+            : Bundle.main
+
+        var groups = appBundle?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String] ?? []
+        // Newer SideStore builds omit ALTAppGroups. Their default bundle ID ends in the signing team ID.
+        if let teamID = appBundle?.bundleIdentifier?.split(separator: ".").last,
+           teamID.range(of: #"^[A-Z0-9]{10}$"#, options: .regularExpression) != nil {
+            groups.append("\(defaultAppGroup).\(teamID)")
+        }
+
+        return groups.first { group in
+            (group == defaultAppGroup || group.hasPrefix(defaultAppGroup + "."))
+                && FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) != nil
+        } ?? defaultAppGroup
+    }()
 
     static var serverURLString: String {
         (Bundle.main.object(forInfoDictionaryKey: "NaraGaidenServerURL") as? String)?.nilIfEmpty
