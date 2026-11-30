@@ -13,6 +13,8 @@ private const val SOFT_WRAP_HINT = "\u200B"
 
 data class NaraGaidenFeed(val label: String, val beginDt: Long?)
 
+data class NaraGaidenRoutine(val icon: String, val name: String, val note: String?, val beginDt: Long?)
+
 data class NaraGaidenRow(
     val name: String,
     val feedLabel: String,
@@ -24,7 +26,8 @@ data class NaraGaidenRow(
     val medicationTodayCount: Int,
     val bathsTodayCount: Int,
     val previousFeed: NaraGaidenFeed? = null,
-    val routineIcons: List<String>? = null
+    val routineIcons: List<String>? = null,
+    val routineDetails: List<NaraGaidenRoutine>? = null
 ) {
     val hasPoopAlert: Boolean
         get() = NaraGaidenFormat.formatPoopAlertDays(lastPoopDiaperBeginDt) != null
@@ -157,6 +160,17 @@ object NaraGaidenContent {
                     routineIcons = child.optJSONArray("routineIcons")?.let { icons ->
                         List(icons.length()) { index -> icons.optString(index, "") }
                             .filter { it.isNotEmpty() }
+                    },
+                    routineDetails = child.optJSONArray("routineDetails")?.let { details ->
+                        List(details.length()) { index ->
+                            val routine = details.getJSONObject(index)
+                            NaraGaidenRoutine(
+                                icon = routine.getString("icon"),
+                                name = routine.getString("name"),
+                                note = if (routine.isNull("note")) null else routine.getString("note"),
+                                beginDt = if (routine.isNull("beginDt")) null else routine.getLong("beginDt")
+                            )
+                        }
                     }
                 )
             )

@@ -3,6 +3,14 @@ package com.nara.gaiden
 import android.app.AlertDialog
 import android.content.Intent
 import android.text.InputType
+import android.text.Spannable
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.TextPaint
+import android.text.method.LinkMovementMethod
+import android.text.style.BackgroundColorSpan
+import android.text.style.ClickableSpan
+import android.text.style.RelativeSizeSpan
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -14,6 +22,8 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.edit
 import android.graphics.drawable.GradientDrawable
 import android.view.View
+import java.text.DateFormat
+import java.util.Date
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
@@ -26,6 +36,8 @@ class MainActivity : AppCompatActivity() {
     private val refreshInFlight = AtomicBoolean(false)
     private var passwordPromptVisible = false
     private var refreshAfterPasswordPrompt = false
+    private var routineDetailsDialog: AlertDialog? = null
+    private var deferredRoutineRows: List<NaraGaidenRow>? = null
     @Volatile private var refreshQueued = false
     private val refreshRunnable = object : Runnable {
         override fun run() {
@@ -79,6 +91,12 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         refreshHandler.removeCallbacks(refreshRunnable)
+    }
+
+    override fun onDestroy() {
+        routineDetailsDialog?.setOnDismissListener(null)
+        routineDetailsDialog?.dismiss()
+        super.onDestroy()
     }
 
     private fun loadFromCache() {
@@ -212,6 +230,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun renderRows(rows: List<NaraGaidenRow>) {
+        if (routineDetailsDialog != null) {
+            deferredRoutineRows = rows
+            return
+        }
         previewList.removeAllViews()
         val alertsText = rows.mapNotNull { it.poopAlertText() }.joinToString("\n")
         previewAlerts.text = alertsText
@@ -229,7 +251,7 @@ class MainActivity : AppCompatActivity() {
             val diaperLabelView = rowView.findViewById<TextView>(R.id.app_row_diaper_label)
             val diaperWhenView = rowView.findViewById<TextView>(R.id.app_row_diaper_when)
 
-            nameView.text = row.displayNameWithWrapOpportunities
+            bindName(nameView, row)
             feedLabelView.text = row.feedLabel
             feedWhenView.text = NaraGaidenFormat.formatRelative(row.feedBeginDt)
             diaperLabelView.text = row.diaperLabel
@@ -253,6 +275,76 @@ class MainActivity : AppCompatActivity() {
                 previewList.addView(buildRowDivider())
             }
         }
+    }
+
+    private fun bindName(view: TextView, row: NaraGaidenRow) {
+        val routines = row.routineDetails
+        if (routines.isNullOrEmpty()) {
+            view.text = row.displayNameWithWrapOpportunities
+            return
+        }
+        val name = SpannableStringBuilder(row.name)
+        if (row.hasPoopAlert) {
+            name.append(" ⚠️")
+        }
+        name.append(' ')
+        routines.forEachIndexed { index, routine ->
+            if (index > 0) {
+                name.append('\u200B')
+            }
+            val start = name.length
+            name.append(routine.icon)
+            name.setSpan(RelativeSizeSpan(1.2f), start, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            name.setSpan(object : ClickableSpan() {
+                override fun onClick(widget: View) {
+                    showRoutineDetails(routine, row.name, view.text as Spannable, this)
+                }
+
+                override fun updateDrawState(paint: TextPaint) {
+                    paint.isUnderlineText = false
+                }
+            }, start, name.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        view.setText(name, TextView.BufferType.SPANNABLE)
+        view.movementMethod = LinkMovementMethod.getInstance()
+    }
+
+    private fun showRoutineDetails(
+        routine: NaraGaidenRoutine,
+        babyName: String,
+        nameWithIcons: Spannable,
+        icon: ClickableSpan
+    ) {
+        val message = buildList {
+            routine.note?.let { add(getString(R.string.routine_note, it)) }
+            val beginDt = routine.beginDt
+            if (beginDt == null) {
+                add(getString(R.string.routine_unknown_time))
+            } else {
+                val date = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+                add(getString(R.string.routine_when, date.format(Date(beginDt))))
+                add("= ${NaraGaidenFormat.formatRelative(beginDt)}")
+            }
+        }.joinToString("\n")
+        val highlight = BackgroundColorSpan(getColor(R.color.widget_accent))
+        nameWithIcons.setSpan(
+            highlight,
+            nameWithIcons.getSpanStart(icon),
+            nameWithIcons.getSpanEnd(icon),
+            Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        routineDetailsDialog = AlertDialog.Builder(this)
+            .setTitle("$babyName: ${routine.icon} ${routine.name}")
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .setOnDismissListener {
+                nameWithIcons.removeSpan(highlight)
+                routineDetailsDialog = null
+                val rows = deferredRoutineRows
+                deferredRoutineRows = null
+                rows?.let(::renderRows)
+            }
+            .show()
     }
 
     private fun buildRowDivider(): View {

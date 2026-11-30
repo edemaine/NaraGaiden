@@ -620,17 +620,26 @@ def ordered_routine_indicators(vitamins, medications, baths):
     return sorted(indicators, key=begin_dt)
 
 
+def routine_details(icon, fallback_name, ev):
+    payload = ev.get("payload") or {}
+    routine_name = str(payload.get("routineName") or fallback_name).strip()
+    begin = ev.get("beginDt")
+    return {
+        "icon": icon,
+        "name": routine_name or fallback_name,
+        "note": routine_event_note(ev),
+        "beginDt": int(begin) if begin is not None else None,
+    }
+
+
 def routine_indicator_html(icon, fallback_name, ev, *, now_ms, tooltip_id):
     if ev is None:
         return icon
-    payload = ev.get("payload") or {}
-    routine_name = str(payload.get("routineName") or fallback_name).strip()
-    routine_name = routine_name or fallback_name
-    lines = [routine_name]
-    note = routine_event_note(ev)
-    if note:
-        lines.append(f"Note: {note}")
-    begin_dt = ev.get("beginDt")
+    details = routine_details(icon, fallback_name, ev)
+    lines = [details["name"]]
+    if details["note"]:
+        lines.append(f'Note: {details["note"]}')
+    begin_dt = details["beginDt"]
     lines.append(f"When: {format_routine_event_time(begin_dt)}")
     if begin_dt is not None:
         lines.append(f"= {format_relative(begin_dt, now_ms)}")
@@ -1420,6 +1429,8 @@ def build_json(
         }
         if opposite_feeds and child_key in opposite_feeds:
             child["previousFeed"] = feed_payload(opposite_feeds[child_key])
+        if all(ev is not None for _, _, ev in routines):
+            child["routineDetails"] = [routine_details(*routine) for routine in routines]
         children.append(child)
     return {
         "generatedAt": timestamp_ms(generated_at),

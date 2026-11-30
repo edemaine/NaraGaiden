@@ -136,7 +136,13 @@ struct NaraPayload: Codable {
                     vitaminsToday: 2,
                     medicationToday: 1,
                     bathsToday: 1,
-                    routineIcons: ["💊", "🛁", "💉", "💊"]
+                    routineIcons: ["💊", "🛁", "💉", "💊"],
+                    routineDetails: [
+                        NaraRoutine(icon: "💊", name: "Vitamin", note: nil, beginDt: nowMs - 10_800_000),
+                        NaraRoutine(icon: "🛁", name: "Bath", note: nil, beginDt: nowMs - 7_200_000),
+                        NaraRoutine(icon: "💉", name: "Medicine", note: nil, beginDt: nowMs - 3_600_000),
+                        NaraRoutine(icon: "💊", name: "Vitamin", note: nil, beginDt: nowMs - 1_800_000)
+                    ]
                 )
             ]
         )
@@ -154,6 +160,7 @@ struct NaraChild: Codable, Identifiable {
     let medicationToday: Int?
     let bathsToday: Int?
     let routineIcons: [String]?
+    let routineDetails: [NaraRoutine]?
 
     var displayIndicators: String {
         let alertIndicator = poopAlertText() == nil ? "" : NaraAlerts.warningEmoji
@@ -179,6 +186,15 @@ struct NaraChild: Codable, Identifiable {
         }
         return "\(NaraAlerts.warningEmoji) \(name) hasn't pooped for \(daysText)."
     }
+}
+
+struct NaraRoutine: Codable, Hashable, Identifiable {
+    let icon: String
+    let name: String
+    let note: String?
+    let beginDt: Int64?
+
+    var id: Self { self }
 }
 
 struct NaraEvent: Codable {

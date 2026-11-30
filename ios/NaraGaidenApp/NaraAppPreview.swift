@@ -20,13 +20,8 @@ struct NaraAppPreview: View {
 
             ForEach(payload.children) { child in
                 HStack(alignment: .top, spacing: 12) {
-                    Text(child.displayName)
-                        .font(.headline)
+                    babyName(child)
                         .frame(width: nameWidth, alignment: .leading)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .minimumScaleFactor(0.7)
 
                     VStack(alignment: .leading, spacing: 6) {
                         Text(child.feed.label)
@@ -89,6 +84,28 @@ struct NaraAppPreview: View {
         90
     }
 
+    private func babyName(_ child: NaraChild) -> some View {
+        let routines = child.routineDetails ?? []
+        let name = routines.isEmpty ? child.displayName : child.name
+        let warning = !routines.isEmpty && child.poopAlertText() != nil ? " \(NaraAlerts.warningEmoji)" : ""
+        return VStack(alignment: .leading, spacing: 0) {
+            Text(name + warning)
+                .font(.headline)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .minimumScaleFactor(0.7)
+
+            if !routines.isEmpty {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 0)], alignment: .leading, spacing: 0) {
+                    ForEach(routines.indices, id: \.self) { index in
+                        NaraRoutineButton(routine: routines[index], babyName: child.name)
+                    }
+                }
+            }
+        }
+    }
+
     private var asOfText: String {
         let formatter = DateFormatter()
         formatter.timeStyle = .short
@@ -112,6 +129,59 @@ struct NaraAppPreview: View {
             .cornerRadius(6)
             .lineLimit(3)
             .multilineTextAlignment(.leading)
+    }
+}
+
+private struct NaraRoutineButton: View {
+    let routine: NaraRoutine
+    let babyName: String
+    @State private var selectedRoutine: NaraRoutine?
+
+    var body: some View {
+        Button {
+            selectedRoutine = routine
+        } label: {
+            Text(routine.icon)
+                .font(.title2)
+                .frame(minWidth: 44, minHeight: 44)
+                .background {
+                    if selectedRoutine != nil {
+                        RoundedRectangle(cornerRadius: 8)
+                            .fill(Color.accentColor.opacity(0.3))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(routine.name)
+        .popover(item: $selectedRoutine) { selected in
+            ViewThatFits(in: .vertical) {
+                details(selected).fixedSize(horizontal: false, vertical: true)
+                ScrollView { details(selected) }
+            }
+            .frame(width: 220)
+            .frame(maxHeight: 320)
+            .padding()
+            .presentationCompactAdaptation(.popover)
+        }
+    }
+
+    private func details(_ routine: NaraRoutine) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("\(babyName): \(routine.icon) \(routine.name)")
+                .font(.headline)
+            if let note = routine.note {
+                Text("Note: \(note)")
+            }
+            if let beginDt = routine.beginDt {
+                let date = Date(timeIntervalSince1970: Double(beginDt) / 1000)
+                Text("When: \(date.formatted(date: .abbreviated, time: .shortened))")
+                Text("= \(NaraEvent(label: routine.name, beginDt: beginDt).relativeString())")
+            } else {
+                Text("When: Unknown time")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

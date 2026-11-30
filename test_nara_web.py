@@ -144,7 +144,7 @@ class RoutineIndicatorTest(unittest.TestCase):
             child_map={"child": "Child"},
             generated_at=5000,
             vitamins={"child": [{"beginDt": 4000}, {"beginDt": 2000}]},
-            medications={"child": [{"beginDt": 3000}]},
+            medications={"child": [{"beginDt": 3000.5, "note": "With food", "payload": {"routineName": "Medicine"}}]},
             baths={"child": [{"beginDt": 1000}]},
         )
 
@@ -152,6 +152,10 @@ class RoutineIndicatorTest(unittest.TestCase):
         self.assertEqual(re.findall(r'>([🛁💊💉])</button>', page), ["🛁", "💊", "💉", "💊"])
         child = build_json(**args)["children"][0]
         self.assertEqual(child["routineIcons"], ["🛁", "💊", "💉", "💊"])
+        self.assertEqual([detail["icon"] for detail in child["routineDetails"]], child["routineIcons"])
+        self.assertEqual(child["routineDetails"][2], {
+            "icon": "💉", "name": "Medicine", "note": "With food", "beginDt": 3000,
+        })
         self.assertEqual(child["vitaminsToday"], 2)
         self.assertEqual(child["medicationToday"], 1)
         self.assertEqual(child["bathsToday"], 1)
