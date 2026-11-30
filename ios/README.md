@@ -4,6 +4,29 @@ This folder contains a minimal iOS app with a lock screen widget that reads the 
 
 Load `NaraGaiden.xcodeproj` with Xcode.
 
+## Sync the iOS folder with Unison
+
+If you develop on a non-Mac and need to sync the iOS files to your Mac, one easy way is to use [Unison](https://github.com/bcpierce00/unison).
+
+The example below connects from a Mac to a Windows checkout over Cygwin SSH. For this setup, install Unison on the Mac with `brew install unison` and on Windows with the Cygwin `unison` package. Save the profile as `~/Library/Application Support/Unison/naragaiden-ios.prf` on the Mac. Replace the usernames, host, and checkout paths with your own. Both roots should end in `/ios`. The double slash after the SSH host marks an absolute Cygwin path.
+
+```ini
+root = /Users/mac-user/Projects/NaraGaiden/ios
+root = ssh://windows-user@windows-host//cygdrive/c/Users/windows-user/Projects/NaraGaiden/ios
+servercmd = /usr/bin/unison
+
+auto = false
+batch = false
+
+ignore = Path Config/Local.xcconfig
+ignore = Name {build,DerivedData,xcuserdata,.build,Pods,.DS_Store}
+ignore = Name {*.xcuserstate,*.swp}
+ignore = Path Carthage/Build
+ignore = Path error.txt
+```
+
+Run `unison naragaiden-ios` on the Mac. Review the direction of each change and confirm before applying it. The profile keeps `Config/Local.xcconfig` and per-user Xcode settings local and syncs shared schemes in `xcshareddata`.
+
 ## Configuration
 
 - Copy `ios/Config/Local.xcconfig.example` to `ios/Config/Local.xcconfig` and set `NARAGAIDEN_SERVER_URL` to your server base URL, for example `https:/$()/example.com`.
